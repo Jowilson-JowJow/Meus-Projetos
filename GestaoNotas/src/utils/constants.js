@@ -1,6 +1,3 @@
-// src/utils/constants.js
-// Valores fixos usados em todo o app.
-
 export const BIMESTRES = [1, 2, 3, 4];
 
 export const NOME_BIMESTRE = {
@@ -11,34 +8,34 @@ export const NOME_BIMESTRE = {
 };
 
 export const NOTA_MAXIMA_PADRAO = 10;
+export const LIMITE_AVALIACOES_REGULARES = { min: 2, max: 3 };
 
-// Como a média do bimestre é calculada:
-// - ponderada: cada avaliação é convertida para a escala 0–10 e entra com seu peso
-// - soma: as notas das avaliações são somadas (ex.: Prova 6,0 + Trabalho 4,0 = 10,0)
-export const MODOS_CALCULO = {
-    PONDERADA: "ponderada",
-    SOMA: "soma",
-};
-
-// Regra padrão de aprovação (cada turma pode ter a sua)
-export const REGRA_PADRAO = {
-    mediaAprovacao: 6.0,
-    mediaRecuperacao: 4.0,
-    modoCalculo: MODOS_CALCULO.PONDERADA,
+export const TIPOS_AVALIACAO = {
+    NORMAL: "normal",
+    PROTEGIDA: "protegida",
+    RECUPERACAO: "recuperacao",
 };
 
 export const STATUS = {
     APROVADO: "Aprovado",
-    RECUPERACAO: "Recuperação",
-    REPROVADO: "Reprovado",
+    APROVADO_APROXIMACAO: "Aprovado por aproximação",
+    EXAME: "Exame",
     EM_ANDAMENTO: "Em andamento",
     SEM_NOTAS: "Sem notas",
 };
 
-// Nomes das coleções no Firestore
+export const STATUS_ALUNO = {
+    ATIVO: "ativo",
+    REMANEJADO: "remanejado",
+    TRANSFERIDO: "transferido",
+    INATIVO: "inativo",
+};
+
 export const COLECOES = {
     TURMAS: "turmas",
     ALUNOS: "alunos",
     AVALIACOES: "avaliacoes",
     NOTAS: "notas",
+    PONTOS_EXTRAS: "pontosExtras",
+    HISTORICO: "historicoAcademico",
 };

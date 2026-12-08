@@ -1,0 +1,81 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function autenticado() {
+      return request.auth != null;
+    }
+
+    function donoDoDocumento() {
+      return autenticado() && resource.data.professorId == request.auth.uid;
+    }
+
+    function criandoDocumentoProprio() {
+      return autenticado() && request.resource.data.professorId == request.auth.uid;
+    }
+
+    function atualizandoSemTrocarDono() {
+      return donoDoDocumento() && request.resource.data.professorId == resource.data.professorId;
+    }
+
+    function turmaDoProfessor(turmaId) {
+      return autenticado()
+        && exists(/databases/$(database)/documents/turmas/$(turmaId))
+        && get(/databases/$(database)/documents/turmas/$(turmaId)).data.professorId == request.auth.uid;
+    }
+
+    function criandoRegistroDaTurma() {
+      return criandoDocumentoProprio() && turmaDoProfessor(request.resource.data.turmaId);
+    }
+
+    function atualizandoRegistroDaTurma() {
+      return atualizandoSemTrocarDono() && turmaDoProfessor(request.resource.data.turmaId);
+    }
+
+    match /turmas/{turmaId} {
+      allow read, delete: if donoDoDocumento();
+      allow create: if criandoDocumentoProprio();
+      allow update: if atualizandoSemTrocarDono();
+    }
+
+    match /alunos/{alunoId} {
+      allow read, delete: if donoDoDocumento() && turmaDoProfessor(resource.data.turmaId);
+      allow create: if criandoRegistroDaTurma();
+      allow update: if atualizandoRegistroDaTurma();
+    }
+
+    match /avaliacoes/{avaliacaoId} {
+      allow read, delete: if donoDoDocumento() && turmaDoProfessor(resource.data.turmaId);
+      allow create: if criandoRegistroDaTurma();
+      allow update: if atualizandoRegistroDaTurma();
+    }
+
+    match /notas/{notaId} {
+      allow read, delete: if donoDoDocumento() && turmaDoProfessor(resource.data.turmaId);
+      allow create: if criandoRegistroDaTurma();
+      allow update: if atualizandoRegistroDaTurma();
+    }
+
+    match /pontosExtras/{pontoId} {
+      allow read, delete: if donoDoDocumento() && turmaDoProfessor(resource.data.turmaId);
+      allow create: if criandoRegistroDaTurma();
+      allow update: if atualizandoRegistroDaTurma();
+    }
+
+    match /historicoAcademico/{historicoId} {
+      // As consultas de histórico filtram por turma de origem OU destino.
+      // A propriedade do professor é garantida na leitura; as duas turmas
+      // são verificadas ao criar ou alterar o registro.
+      allow read: if donoDoDocumento();
+      allow delete: if donoDoDocumento()
+        && turmaDoProfessor(resource.data.turmaOrigemId)
+        && turmaDoProfessor(resource.data.turmaDestinoId);
+      allow create: if criandoDocumentoProprio()
+        && turmaDoProfessor(request.resource.data.turmaOrigemId)
+        && turmaDoProfessor(request.resource.data.turmaDestinoId);
+      allow update: if atualizandoSemTrocarDono()
+        && turmaDoProfessor(request.resource.data.turmaOrigemId)
+        && turmaDoProfessor(request.resource.data.turmaDestinoId);
+    }
+  }
+}

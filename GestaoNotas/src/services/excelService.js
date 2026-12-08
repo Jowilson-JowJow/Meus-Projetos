@@ -3,9 +3,13 @@
 // Sem Firebase e sem tela: só transforma o arquivo em uma lista de alunos validada.
 
 import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
+import { Platform } from "react-native";
 import * as XLSX from "xlsx";
 import { normalizarNome } from "../utils/validators";
+import { BIMESTRES, NOME_BIMESTRE, TIPOS_AVALIACAO } from "../utils/constants";
 
 const EXTENSOES_ACEITAS = ["xlsx", "xls", "csv"];
 const LIMITE_ALUNOS = 500;
@@ -31,7 +35,7 @@ function normalizarTitulo(valor) {
     let texto = String(valor ?? "").toLowerCase();
     try {
         texto = texto.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-    } catch (e) {
+    } catch {
         // se o aparelho não suportar normalize, segue sem remover acentos
     }
     return texto.replace(/[^a-z0-9]+/g, " ").trim();
@@ -50,6 +54,20 @@ function nomeDaColuna(indice) {
 // -------------------------------------------------------------------------
 // Retorna { uri, name, size, mimeType } ou null se o professor cancelar.
 export async function escolherArquivo() {
+    if (Platform.OS !== "web" && typeof File.pickFileAsync === "function") {
+        const resultado = await File.pickFileAsync({ mimeTypes: "*/*", multipleFiles: false });
+        if (resultado.canceled) return null;
+        const arquivo = resultado.result;
+        return {
+            uri: arquivo.uri,
+            name: arquivo.name,
+            extension: arquivo.extension,
+            size: arquivo.size,
+            mimeType: arquivo.type,
+            file: arquivo,
+        };
+    }
+
     const resultado = await DocumentPicker.getDocumentAsync({
         type: "*/*", // alguns celulares não identificam .xlsx corretamente; validamos pela extensão
         copyToCacheDirectory: true,
@@ -63,7 +81,7 @@ export async function escolherArquivo() {
 // 2) Ler o arquivo e devolver a lista de alunos
 // -------------------------------------------------------------------------
 export async function lerAlunosDoArquivo(arquivo) {
-    const extensao = String(arquivo?.name ?? "").split(".").pop().toLowerCase();
+    const extensao = detectarExtensaoArquivo(arquivo);
     if (!EXTENSOES_ACEITAS.includes(extensao)) {
         throw new Error("Formato não suportado. Use um arquivo .xlsx, .xls ou .csv.");
     }
@@ -72,10 +90,11 @@ export async function lerAlunosDoArquivo(arquivo) {
     }
 
     let planilha;
+    const arquivoLegivel = arquivo.file && typeof arquivo.file.text === "function" ? arquivo.file : null;
     if (extensao === "csv") {
-        let texto = await FileSystem.readAsStringAsync(arquivo.uri, {
-            encoding: FileSystem.EncodingType.UTF8,
-        });
+        let texto = arquivoLegivel
+            ? await arquivoLegivel.text()
+            : await new File(arquivo.uri).text();
         if (texto.includes("\uFFFD")) {
             throw new Error(
                 'O CSV não está em UTF-8 e os acentos ficariam errados. No Excel, use "Salvar como" → "CSV UTF-8", ou envie o arquivo em .xlsx.'
@@ -83,13 +102,29 @@ export async function lerAlunosDoArquivo(arquivo) {
         }
         texto = texto.replace(/^\uFEFF/, ""); // remove o marcador (BOM) que o Excel coloca no início
         planilha = XLSX.read(texto, { type: "string", FS: detectarSeparador(texto) });
+    } else if (arquivoLegivel && typeof arquivoLegivel.arrayBuffer === "function") {
+        const conteudo = await arquivoLegivel.arrayBuffer();
+        planilha = XLSX.read(conteudo, { type: "array" });
     } else {
-        const base64 = await FileSystem.readAsStringAsync(arquivo.uri, {
-            encoding: FileSystem.EncodingType.Base64,
-        });
+        const base64 = await new File(arquivo.uri).base64();
         planilha = XLSX.read(base64, { type: "base64" });
     }
     return extrairAlunosDaPlanilha(planilha);
+}
+
+function detectarExtensaoArquivo(arquivo) {
+    const candidatos = [arquivo?.extension, arquivo?.name, arquivo?.uri];
+    for (const candidato of candidatos) {
+        const texto = String(candidato ?? "").toLowerCase();
+        const correspondencia = texto.match(/\.(xlsx|xls|csv)(?:$|[?#])/);
+        if (correspondencia) return correspondencia[1];
+    }
+
+    const mimeType = String(arquivo?.mimeType ?? arquivo?.type ?? "").toLowerCase();
+    if (mimeType.includes("spreadsheetml")) return "xlsx";
+    if (mimeType === "application/vnd.ms-excel") return "xls";
+    if (mimeType.includes("csv")) return "csv";
+    return "";
 }
 
 // Excel em português salva CSV com ";" ; outros programas usam "," ou tabulação
@@ -242,4 +277,83 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
         resultado.erros.push("Nenhum aluno válido encontrado na planilha.");
     }
     return resultado;
+}
+
+/** Gera e compartilha um relatório XLSX da turma no celular. */
+export async function exportarBoletimExcel(relatorio, bimestre = null) {
+    if (!relatorio?.turma || !Array.isArray(relatorio.alunos)) {
+        throw new Error("Não há dados de boletim para exportar.");
+    }
+    if (!FileSystem.cacheDirectory) {
+        throw new Error("A exportação de planilhas está disponível no aplicativo móvel.");
+    }
+
+    const { turma, alunos, avaliacoes = [] } = relatorio;
+    const anual = bimestre === null || bimestre === undefined;
+    const rotulo = anual ? "Anual" : NOME_BIMESTRE[bimestre].replace(/\s+/g, "");
+    const nomeAba = anual ? "Boletim Anual" : `Bimestre ${bimestre}`;
+    const cabecalho = anual
+        ? ["Nº", "Aluno", ...BIMESTRES.map((item) => NOME_BIMESTRE[item]), "Média anual", "Situação anual", "Matrícula", "Histórico de notas anteriores"]
+        : [
+            "Nº",
+            "Aluno",
+            ...avaliacoes
+                .filter((item) => Number(item.bimestre) === Number(bimestre))
+                .map((item) => `${item.nome}${item.tipo === TIPOS_AVALIACAO.PROTEGIDA ? " (Protegida)" : item.tipo === TIPOS_AVALIACAO.RECUPERACAO ? " (Recuperação)" : ""}`),
+            "Média sem extras",
+            "Pontos extras",
+            "Média bimestral",
+            "Lançamento",
+            "Situação do aluno",
+            "Notas anteriores neste bimestre",
+        ];
+
+    const linhas = alunos.map((aluno) => {
+        if (anual) {
+            return [
+                aluno.numeroChamada ?? "",
+                aluno.nome,
+                ...BIMESTRES.map((item) => aluno.medias?.[item]?.media ?? ""),
+                aluno.mediaAnual ?? "",
+                aluno.status,
+                aluno.situacaoMatricula === "ativo" ? "Ativo" : aluno.situacaoMatricula,
+                aluno.historico
+                    ? ""
+                    : (aluno.historicoNotas ?? []).map((nota) => `${nota.bimestre}º bim. ${nota.avaliacao}: ${nota.valor}`).join(" | "),
+            ];
+        }
+        const avaliacaoDoBimestre = avaliacoes.filter((item) => Number(item.bimestre) === Number(bimestre));
+        const media = aluno.medias?.[bimestre];
+        return [
+            aluno.numeroChamada ?? "",
+            aluno.nome,
+            ...avaliacaoDoBimestre.map((item) => aluno.notasMap?.[item.id] ?? ""),
+            media?.mediaSemExtras ?? "",
+            media?.pontosExtras ?? 0,
+            media?.media ?? "",
+            media?.completo ? "Completo" : "Parcial",
+            aluno.situacaoMatricula === "ativo" ? "Ativo" : aluno.situacaoMatricula,
+            aluno.historico
+                ? ""
+                : (aluno.historicoNotas ?? []).filter((nota) => Number(nota.bimestre) === Number(bimestre))
+                    .map((nota) => `${nota.avaliacao}: ${nota.valor}`).join(" | "),
+        ];
+    });
+
+    const planilha = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
+    planilha["!cols"] = cabecalho.map((titulo, indice) => ({ wch: indice === 1 ? 30 : Math.max(13, titulo.length + 2) }));
+    const pasta = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(pasta, planilha, nomeAba.slice(0, 31));
+    const base64 = XLSX.write(pasta, { bookType: "xlsx", type: "base64" });
+    const safeName = String(turma.nome).normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9_-]+/g, "_");
+    const uri = `${FileSystem.cacheDirectory}${safeName}_${turma.anoLetivo}_${rotulo}.xlsx`;
+    await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
+
+    const podeCompartilhar = await Sharing.isAvailableAsync();
+    if (!podeCompartilhar) throw new Error("O compartilhamento de arquivos não está disponível neste dispositivo.");
+    await Sharing.shareAsync(uri, {
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        dialogTitle: `Compartilhar boletim ${turma.nome}`,
+    });
+    return uri;
 }

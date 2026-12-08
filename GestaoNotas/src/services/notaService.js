@@ -31,16 +31,18 @@ export function removerNota(id) {
     return deleteDoc(doc(db, COLECOES.NOTAS, id));
 }
 
-export function excluirNotasDoAluno(alunoId, professorId) {
+export function excluirNotasDoAluno(alunoId, turmaId, professorId) {
     return apagarPorConsulta(COLECOES.NOTAS, [
         ["alunoId", "==", alunoId],
+        ["turmaId", "==", turmaId],
         ["professorId", "==", professorId],
     ]);
 }
 
-export function excluirNotasDaAvaliacao(avaliacaoId, professorId) {
+export function excluirNotasDaAvaliacao(avaliacaoId, turmaId, professorId) {
     return apagarPorConsulta(COLECOES.NOTAS, [
         ["avaliacaoId", "==", avaliacaoId],
+        ["turmaId", "==", turmaId],
         ["professorId", "==", professorId],
     ]);
 }

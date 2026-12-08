@@ -24,7 +24,7 @@ try {
     auth = initializeAuth(app, {
         persistence: getReactNativePersistence(AsyncStorage),
     });
-} catch (e) {
+} catch {
     auth = getAuth(app); // já estava inicializado
 }
 
@@ -32,7 +32,7 @@ try {
 let db;
 try {
     db = initializeFirestore(app, { experimentalForceLongPolling: true });
-} catch (e) {
+} catch {
     db = getFirestore(app);
 }
 

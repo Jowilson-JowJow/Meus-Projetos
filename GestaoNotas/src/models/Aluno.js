@@ -1,4 +1,4 @@
-// src/models/Aluno.js
+import { STATUS_ALUNO, BIMESTRES } from "../utils/constants";
 import { textoObrigatorio, normalizarNome } from "../utils/validators";
 
 export default class Aluno {
@@ -9,25 +9,44 @@ export default class Aluno {
         nome = "",
         matricula = "",
         numeroChamada = null,
+        status = STATUS_ALUNO.ATIVO,
+        dataEntrada = null,
+        dataSaida = null,
+        mediasAnteriores = {},
+        origem = "matricula",
     } = {}) {
         this.id = id;
         this.professorId = professorId;
         this.turmaId = turmaId;
         this.nome = normalizarNome(nome);
         this.matricula = String(matricula ?? "").trim();
-        this.numeroChamada =
-            numeroChamada == null || numeroChamada === "" ? null : Number(numeroChamada);
+        this.numeroChamada = numeroChamada == null || numeroChamada === "" ? null : Number(numeroChamada);
+        this.status = Object.values(STATUS_ALUNO).includes(status) ? status : STATUS_ALUNO.ATIVO;
+        this.dataEntrada = dataEntrada;
+        this.dataSaida = dataSaida;
+        this.mediasAnteriores = Aluno.normalizarMediasAnteriores(mediasAnteriores);
+        this.origem = origem;
+    }
+
+    static normalizarMediasAnteriores(medias = {}) {
+        return Object.fromEntries(
+            BIMESTRES
+                .filter((bimestre) => medias?.[bimestre] !== undefined && medias?.[bimestre] !== null && medias?.[bimestre] !== "")
+                .map((bimestre) => [bimestre, Number(medias[bimestre])])
+        );
     }
 
     validar() {
         const erros = [];
         if (!textoObrigatorio(this.nome, 2)) erros.push("Informe o nome do aluno (mínimo 2 caracteres).");
         if (!this.turmaId) erros.push("O aluno precisa estar vinculado a uma turma.");
-        if (
-            this.numeroChamada !== null &&
-            (!Number.isInteger(this.numeroChamada) || this.numeroChamada < 1)
-        )
+        if (!Object.values(STATUS_ALUNO).includes(this.status)) erros.push("Situação do aluno inválida.");
+        if (this.numeroChamada !== null && (!Number.isInteger(this.numeroChamada) || this.numeroChamada < 1))
             erros.push("O número de chamada deve ser um inteiro positivo.");
+        for (const [bimestre, media] of Object.entries(this.mediasAnteriores)) {
+            if (!BIMESTRES.includes(Number(bimestre)) || !Number.isFinite(media) || media < 0 || media > 10)
+                erros.push("As médias anteriores devem estar entre 0 e 10 e vinculadas a um bimestre válido.");
+        }
         return erros;
     }
 
@@ -38,6 +57,11 @@ export default class Aluno {
             nome: this.nome,
             matricula: this.matricula,
             numeroChamada: this.numeroChamada,
+            status: this.status,
+            dataEntrada: this.dataEntrada,
+            dataSaida: this.dataSaida,
+            mediasAnteriores: this.mediasAnteriores,
+            origem: this.origem,
         };
     }
 
@@ -45,7 +69,6 @@ export default class Aluno {
         return new Aluno({ id, ...data });
     }
 
-    // Ordena por número de chamada (quem não tem vai para o fim) e depois por nome
     static ordenar(lista) {
         return [...lista].sort((a, b) => {
             const na = a.numeroChamada ?? Infinity;
