@@ -28,14 +28,21 @@ export async function salvarAlunosImportados(alunos, turmaId, professorId) {
     if (!Array.isArray(alunos) || alunos.length === 0) throw new Error("Não há alunos válidos para importar.");
     if (!turmaId || !professorId) throw new Error("Turma ou professor inválido.");
 
-    const documentos = alunos.map((dados, indice) => {
+    const existentes = await alunoService.listarAlunos(turmaId, professorId);
+    let proximaChamada = Math.max(0, ...existentes.map((aluno) => Number(aluno.numeroChamada) || 0), ...alunos.map((aluno) => Number(aluno.numeroChamada) || 0)) + 1;
+    const documentos = alunos.map((dados) => {
+        const numeroChamada = dados.numeroChamada == null || dados.numeroChamada === ""
+            ? proximaChamada++
+            : Number(dados.numeroChamada);
         const aluno = new Aluno({
             ...dados,
             professorId,
             turmaId,
-            numeroChamada: dados.numeroChamada ?? indice + 1,
-            status: STATUS_ALUNO.ATIVO,
+            numeroChamada,
+            status: dados.status ?? STATUS_ALUNO.ATIVO,
             dataEntrada: new Date().toISOString(),
+            dataSaida: dados.dataSaida ?? null,
+            dataMovimentacao: dados.dataSaida ?? null,
             origem: "planilha",
         });
         const erros = aluno.validar();
@@ -50,19 +57,38 @@ export function alterarSituacaoAluno(alunoId, status, professorId) {
     if (!Object.values(STATUS_ALUNO).includes(status)) throw new Error("Situação do aluno inválida.");
     return alunoService.atualizarAluno(alunoId, {
         status,
-        dataSaida: status === STATUS_ALUNO.TRANSFERIDO ? new Date().toISOString() : null,
+        dataSaida: status === STATUS_ALUNO.ATIVO ? null : new Date().toISOString(),
+        ...(status === STATUS_ALUNO.ATIVO ? {} : { dataMovimentacao: new Date().toISOString() }),
+        atualizadoPor: professorId,
+    });
+}
+
+export async function atualizarNomeAluno(alunoId, turmaId, nome, matricula, professorId) {
+    const alunos = await alunoService.listarAlunos(turmaId, professorId);
+    const aluno = alunos.find((item) => item.id === alunoId);
+    if (!aluno) throw new Error("O aluno não pertence a esta turma.");
+    const atualizado = new Aluno({ ...aluno, nome, matricula });
+    const erros = atualizado.validar();
+    if (erros.length) throw new Error(erros.join("\n"));
+    await alunoService.atualizarAluno(alunoId, {
+        nome: atualizado.nome,
+        matricula: atualizado.matricula,
         atualizadoPor: professorId,
     });
 }
 
 export async function cadastrarAlunoTransferido(dados, turmaId, professorId) {
+    const alunos = await alunoService.listarAlunos(turmaId, professorId);
+    const numeroChamada = Math.max(0, ...alunos.map((aluno) => Number(aluno.numeroChamada) || 0)) + 1;
     const aluno = new Aluno({
         ...dados,
         turmaId,
         professorId,
+        numeroChamada,
         status: STATUS_ALUNO.ATIVO,
         origem: "transferencia",
         dataEntrada: new Date().toISOString(),
+        dataMovimentacao: new Date().toISOString(),
     });
     const erros = aluno.validar();
     if (erros.length) throw new Error(erros.join("\n"));
@@ -78,16 +104,17 @@ export async function remanejarAluno(alunoId, turmaOrigemId, turmaDestinoId, pro
     if (origem.disciplina !== destino.disciplina || Number(origem.anoLetivo) !== Number(destino.anoLetivo))
         throw new Error("Para preservar o histórico, as turmas precisam ter a mesma disciplina e ano letivo.");
 
-    const [alunos, avaliacoes, notas, extras] = await Promise.all([
+    const [alunos, alunosDestino, avaliacoes, notas, extras] = await Promise.all([
         alunoService.listarAlunos(turmaOrigemId, professorId),
+        alunoService.listarAlunos(turmaDestinoId, professorId),
         listarAvaliacoes(turmaOrigemId, professorId),
         listarNotasDaTurma(turmaOrigemId, professorId),
         listarPontosExtrasDaTurma(turmaOrigemId, professorId),
     ]);
     const aluno = alunos.find((item) => item.id === alunoId);
     if (!aluno) throw new Error("O aluno não pertence à turma de origem.");
-    if (aluno.status === STATUS_ALUNO.TRANSFERIDO || aluno.status === STATUS_ALUNO.INATIVO)
-        throw new Error("Alunos transferidos ou inativos não podem ser remanejados.");
+    if (aluno.status !== STATUS_ALUNO.ATIVO)
+        throw new Error("Alunos que já saíram da turma não podem ser remanejados.");
 
     const notasDoAluno = notas.filter((item) => item.alunoId === alunoId);
     const notasMap = Object.fromEntries(notasDoAluno.map((item) => [item.avaliacaoId, Number(item.valor)]));
@@ -129,14 +156,17 @@ export async function remanejarAluno(alunoId, turmaOrigemId, turmaDestinoId, pro
         statusAcademico: boletim.status,
     });
 
+    const numeroChamada = Math.max(0, ...alunosDestino.map((item) => Number(item.numeroChamada) || 0)) + 1;
     await alunoService.atualizarAluno(alunoId, {
         turmaId: turmaDestinoId,
-        numeroChamada: null,
+        numeroChamada,
         status: STATUS_ALUNO.ATIVO,
         dataEntrada: new Date().toISOString(),
+        dataMovimentacao: new Date().toISOString(),
         dataSaida: null,
         mediasAnteriores,
         turmaAnteriorId: turmaOrigemId,
+        origem: "remanejamento",
     });
     return alunoId;
 }

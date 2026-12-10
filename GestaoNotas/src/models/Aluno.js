@@ -12,8 +12,10 @@ export default class Aluno {
         status = STATUS_ALUNO.ATIVO,
         dataEntrada = null,
         dataSaida = null,
+        dataMovimentacao = null,
         mediasAnteriores = {},
         origem = "matricula",
+        turmaAnteriorId = null,
     } = {}) {
         this.id = id;
         this.professorId = professorId;
@@ -24,8 +26,10 @@ export default class Aluno {
         this.status = Object.values(STATUS_ALUNO).includes(status) ? status : STATUS_ALUNO.ATIVO;
         this.dataEntrada = dataEntrada;
         this.dataSaida = dataSaida;
+        this.dataMovimentacao = dataMovimentacao;
         this.mediasAnteriores = Aluno.normalizarMediasAnteriores(mediasAnteriores);
         this.origem = origem;
+        this.turmaAnteriorId = turmaAnteriorId;
     }
 
     static normalizarMediasAnteriores(medias = {}) {
@@ -60,8 +64,10 @@ export default class Aluno {
             status: this.status,
             dataEntrada: this.dataEntrada,
             dataSaida: this.dataSaida,
+            dataMovimentacao: this.dataMovimentacao,
             mediasAnteriores: this.mediasAnteriores,
             origem: this.origem,
+            turmaAnteriorId: this.turmaAnteriorId,
         };
     }
 

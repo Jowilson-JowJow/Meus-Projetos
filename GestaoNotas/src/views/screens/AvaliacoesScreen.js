@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { criarAvaliacao, listarAvaliacoesDaTurma } from "../../controllers/AvaliacaoController";
+import { listarAlunosDaTurma } from "../../controllers/AlunoController";
+import { listarNotasDaTurma } from "../../controllers/NotaController";
 import { TIPOS_AVALIACAO, NOME_BIMESTRE } from "../../utils/constants";
 import Botao from "../components/Botao";
 import CampoTexto from "../components/CampoTexto";
@@ -20,13 +22,22 @@ export default function AvaliacoesScreen({ route, navigation, usuario }) {
     const [tipo, setTipo] = useState(null);
     const [nome, setNome] = useState("");
     const [avaliacoes, setAvaliacoes] = useState([]);
+    const [notas, setNotas] = useState([]);
+    const [alunos, setAlunos] = useState([]);
     const [mensagem, setMensagem] = useState("");
     const [erro, setErro] = useState(false);
     const [carregando, setCarregando] = useState(false);
 
     const carregar = useCallback(async () => {
         try {
-            setAvaliacoes(await listarAvaliacoesDaTurma(turma.id, usuario.uid));
+            const [listaAvaliacoes, listaNotas, listaAlunos] = await Promise.all([
+                listarAvaliacoesDaTurma(turma.id, usuario.uid),
+                listarNotasDaTurma(turma.id, usuario.uid),
+                listarAlunosDaTurma(turma.id, usuario.uid),
+            ]);
+            setAvaliacoes(listaAvaliacoes);
+            setNotas(listaNotas);
+            setAlunos(listaAlunos);
         } catch (e) {
             setErro(true);
             setMensagem(e.message || "Não foi possível carregar as avaliações.");
@@ -39,6 +50,7 @@ export default function AvaliacoesScreen({ route, navigation, usuario }) {
         .filter((avaliacao) => Number(avaliacao.bimestre) === bimestre)
         .sort((a, b) => (a.tipo === TIPOS_AVALIACAO.RECUPERACAO) - (b.tipo === TIPOS_AVALIACAO.RECUPERACAO));
     const regulares = doBimestre.filter((item) => item.tipo !== TIPOS_AVALIACAO.RECUPERACAO).length;
+    const idsAlunosAtivos = new Set(alunos.filter((aluno) => aluno.status === "ativo").map((aluno) => aluno.id));
 
     async function salvar() {
         setCarregando(true);
@@ -92,6 +104,9 @@ export default function AvaliacoesScreen({ route, navigation, usuario }) {
             <Text style={{ color: "#17302C", fontSize: 18, fontWeight: "700", marginBottom: 9 }}>
                 {NOME_BIMESTRE[bimestre]} • {doBimestre.length}
             </Text>
+            {doBimestre.length > 0 && (
+                <Botao titulo="Lançar notas do bimestre em grade" secundario onPress={() => navigation.navigate("LancarNotasBimestre", { turma, bimestre })} />
+            )}
             {doBimestre.length === 0 ? (
                 <Text style={{ color: "#5F716C" }}>Ainda não há avaliações neste bimestre.</Text>
             ) : doBimestre.map((avaliacao) => {
@@ -102,6 +117,9 @@ export default function AvaliacoesScreen({ route, navigation, usuario }) {
                             <View style={{ flex: 1 }}>
                                 <Text style={{ color: "#17302C", fontSize: 16, fontWeight: "700" }}>{avaliacao.nome}</Text>
                                 <Text style={{ color: "#5F716C", marginTop: 4 }}>{tipoLabel} • escala 0 a 10</Text>
+                                <Text style={{ color: "#0F766E", fontSize: 12, marginTop: 4 }}>
+                                    {notas.filter((nota) => nota.avaliacaoId === avaliacao.id && idsAlunosAtivos.has(nota.alunoId)).length} nota(s) lançada(s) de {idsAlunosAtivos.size}
+                                </Text>
                             </View>
                             <Botao compacto titulo="Lançar notas" onPress={() => navigation.navigate("LancarNotas", { turma, avaliacao })} />
                         </View>

@@ -1,6 +1,6 @@
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
-export default function LinhaAlunoNota({ aluno, valor, onChangeText, tipoAvaliacao, somenteLeitura = false }) {
+export default function LinhaAlunoNota({ aluno, valor, onChangeText, somenteLeitura = false, inputRef, onSubmitEditing, returnKeyType = "next" }) {
     return (
         <View style={styles.linha}>
             <View style={styles.identificacao}>
@@ -12,10 +12,14 @@ export default function LinhaAlunoNota({ aluno, valor, onChangeText, tipoAvaliac
             </View>
             <TextInput
                 accessibilityLabel={`Nota de ${aluno.nome}`}
+                ref={inputRef}
                 value={valor}
                 onChangeText={onChangeText}
+                onSubmitEditing={onSubmitEditing}
                 editable={!somenteLeitura}
                 keyboardType="decimal-pad"
+                returnKeyType={returnKeyType}
+                blurOnSubmit={false}
                 placeholder="—"
                 maxLength={5}
                 style={[styles.nota, somenteLeitura && styles.notaDesabilitada]}

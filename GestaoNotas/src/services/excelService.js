@@ -9,7 +9,7 @@ import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import * as XLSX from "xlsx";
 import { normalizarNome } from "../utils/validators";
-import { BIMESTRES, NOME_BIMESTRE, TIPOS_AVALIACAO } from "../utils/constants";
+import { BIMESTRES, NOME_BIMESTRE, STATUS_ALUNO, TIPOS_AVALIACAO } from "../utils/constants";
 
 const EXTENSOES_ACEITAS = ["xlsx", "xls", "csv"];
 const LIMITE_ALUNOS = 500;
@@ -29,6 +29,8 @@ const TITULOS_CHAMADA = [
     "n", "no", "num", "numero", "n chamada", "no chamada", "numero de chamada",
     "n de chamada", "chamada", "ordem", "seq",
 ];
+const TITULOS_SITUACAO = ["situacao", "status", "situacao da matricula", "status da matricula", "matricula situacao"];
+const TITULOS_DATA_MOVIMENTACAO = ["data de saida", "data da saida", "data de movimentacao", "data movimentacao", "data transferencia"];
 
 // "Matrícula" -> "matricula" | "Nº" -> "no" | "N°" -> "n"
 function normalizarTitulo(valor) {
@@ -47,6 +49,45 @@ function celulaVazia(valor) {
 
 function nomeDaColuna(indice) {
     return XLSX.utils.encode_col(indice); // 0 -> "A"
+}
+
+function lerDataMovimentacao(valor) {
+    if (!valor) return null;
+    if (valor instanceof Date && !Number.isNaN(valor.getTime())) return valor.toISOString();
+    const texto = String(valor).trim();
+    const br = texto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const iso = texto.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (br) {
+        const [, dia, mes, ano] = br;
+        const data = new Date(Date.UTC(Number(ano), Number(mes) - 1, Number(dia)));
+        if (data.getUTCDate() !== Number(dia) || data.getUTCMonth() !== Number(mes) - 1) return null;
+        return data.toISOString();
+    }
+    if (iso) {
+        const data = new Date(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00.000Z`);
+        return Number.isNaN(data.getTime()) ? null : data.toISOString();
+    }
+    return null;
+}
+
+function situacaoImportada(valor) {
+    const texto = normalizarTitulo(valor);
+    if (["transferido", "transferida", "saiu", "tr"].includes(texto)) return STATUS_ALUNO.TRANSFERIDO;
+    if (["remanejado", "remanejada", "remanejado para outra turma", "rm"].includes(texto)) return STATUS_ALUNO.REMANEJADO;
+    if (["inativo", "inativa", "desistente"].includes(texto)) return STATUS_ALUNO.INATIVO;
+    if (["ativo", "ativa"].includes(texto)) return STATUS_ALUNO.ATIVO;
+    return null;
+}
+
+function removerMarcacaoMovimentacao(nomeOriginal) {
+    const sufixo = String(nomeOriginal ?? "").match(/\s*\(\s*(TR|T|RM)\s*[-–]?\s*(\d{1,2}\/\d{1,2}\/\d{4})[^)]*\)\s*$/i);
+    if (!sufixo) return { nome: normalizarNome(nomeOriginal), status: null, dataSaida: null };
+    const status = sufixo[1].toUpperCase() === "RM" ? STATUS_ALUNO.REMANEJADO : STATUS_ALUNO.TRANSFERIDO;
+    return {
+        nome: normalizarNome(String(nomeOriginal).slice(0, sufixo.index)),
+        status,
+        dataSaida: lerDataMovimentacao(sufixo[2]),
+    };
 }
 
 // -------------------------------------------------------------------------
@@ -187,6 +228,8 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
     let colNome = -1;
     let colMatricula = -1;
     let colChamada = -1;
+    let colSituacao = -1;
+    let colDataMovimentacao = -1;
     let primeiraLinhaDeDados = 0;
 
     const limite = Math.min(LINHAS_PARA_PROCURAR_TITULO, matriz.length);
@@ -197,9 +240,18 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
             colNome = idxNome;
             colMatricula = titulos.findIndex((t) => TITULOS_MATRICULA.includes(t));
             colChamada = titulos.findIndex((t) => TITULOS_CHAMADA.includes(t));
+            colSituacao = titulos.findIndex((t) => TITULOS_SITUACAO.includes(t));
+            colDataMovimentacao = titulos.findIndex((t) => TITULOS_DATA_MOVIMENTACAO.includes(t));
             primeiraLinhaDeDados = i + 1;
             break;
         }
+    }
+
+    // Alguns relatórios legados deixaram o título da chamada em branco,
+    // embora os números estejam na primeira coluna.
+    if (colNome >= 0 && colChamada < 0 && colNome > 0) {
+        const primeiraLinha = matriz[primeiraLinhaDeDados] ?? [];
+        if (/^\d+$/.test(String(primeiraLinha[0] ?? "").trim())) colChamada = 0;
     }
 
     if (colNome < 0) {
@@ -223,6 +275,8 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
         nome: nomeDaColuna(colNome),
         matricula: colMatricula >= 0 ? nomeDaColuna(colMatricula) : null,
         numeroChamada: colChamada >= 0 ? nomeDaColuna(colChamada) : null,
+        situacao: colSituacao >= 0 ? nomeDaColuna(colSituacao) : null,
+        dataMovimentacao: colDataMovimentacao >= 0 ? nomeDaColuna(colDataMovimentacao) : null,
     };
 
     // --- Ler cada linha de dados ---
@@ -238,7 +292,8 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
             continue;
         }
 
-        const nome = normalizarNome(linha[colNome]);
+        const movimentoNoNome = removerMarcacaoMovimentacao(linha[colNome]);
+        const nome = movimentoNoNome.nome;
         if (nome === "") {
             resultado.erros.push(prefixo + "nome em branco.");
             continue;
@@ -255,7 +310,9 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
         }
         jaVistos.add(chave);
 
-        const matricula = colMatricula >= 0 ? String(linha[colMatricula] ?? "").trim() : "";
+        const valorMatricula = colMatricula >= 0 ? String(linha[colMatricula] ?? "").trim() : "";
+        const statusAntigoNaMatricula = situacaoImportada(valorMatricula);
+        const matricula = statusAntigoNaMatricula ? "" : valorMatricula;
 
         let numeroChamada = null;
         if (colChamada >= 0 && !celulaVazia(linha[colChamada])) {
@@ -267,7 +324,11 @@ export function extrairAlunos(matriz, linhaInicial = 0) {
             }
         }
 
-        resultado.alunos.push({ nome, matricula, numeroChamada, linha: numeroDaLinha });
+        const situacaoDaCelula = colSituacao >= 0 ? situacaoImportada(linha[colSituacao]) : null;
+        const status = situacaoDaCelula ?? statusAntigoNaMatricula ?? movimentoNoNome.status ?? STATUS_ALUNO.ATIVO;
+        const dataSaida = lerDataMovimentacao(colDataMovimentacao >= 0 ? linha[colDataMovimentacao] : null)
+            ?? movimentoNoNome.dataSaida;
+        resultado.alunos.push({ nome, matricula, numeroChamada, status, dataSaida, linha: numeroDaLinha });
     }
 
     if (resultado.alunos.length > LIMITE_ALUNOS) {
@@ -293,18 +354,22 @@ export async function exportarBoletimExcel(relatorio, bimestre = null) {
     const rotulo = anual ? "Anual" : NOME_BIMESTRE[bimestre].replace(/\s+/g, "");
     const nomeAba = anual ? "Boletim Anual" : `Bimestre ${bimestre}`;
     const cabecalho = anual
-        ? ["Nº", "Aluno", ...BIMESTRES.map((item) => NOME_BIMESTRE[item]), "Média anual", "Situação anual", "Matrícula", "Histórico de notas anteriores"]
+        ? ["Número da chamada", "Aluno", ...BIMESTRES.map((item) => NOME_BIMESTRE[item]), "Média anual", "Situação anual", "Situação da matrícula", "Data de movimentação", "Histórico de avaliações anteriores"]
         : [
-            "Nº",
+            "Número da chamada",
             "Aluno",
             ...avaliacoes
                 .filter((item) => Number(item.bimestre) === Number(bimestre))
                 .map((item) => `${item.nome}${item.tipo === TIPOS_AVALIACAO.PROTEGIDA ? " (Protegida)" : item.tipo === TIPOS_AVALIACAO.RECUPERACAO ? " (Recuperação)" : ""}`),
-            "Média sem extras",
+            "Notas consideradas na média",
+            "Substituição por recuperação",
+            "Média sem extras (exata)",
             "Pontos extras",
-            "Média bimestral",
+            "Média antes do arredondamento",
+            "Média bimestral (arredondada para 0,5)",
             "Lançamento",
-            "Situação do aluno",
+            "Situação da matrícula",
+            "Data de movimentação",
             "Notas anteriores neste bimestre",
         ];
 
@@ -317,6 +382,7 @@ export async function exportarBoletimExcel(relatorio, bimestre = null) {
                 aluno.mediaAnual ?? "",
                 aluno.status,
                 aluno.situacaoMatricula === "ativo" ? "Ativo" : aluno.situacaoMatricula,
+                formatarDataExcel(aluno.dataMovimentacao ?? aluno.dataSaida),
                 aluno.historico
                     ? ""
                     : (aluno.historicoNotas ?? []).map((nota) => `${nota.bimestre}º bim. ${nota.avaliacao}: ${nota.valor}`).join(" | "),
@@ -324,15 +390,21 @@ export async function exportarBoletimExcel(relatorio, bimestre = null) {
         }
         const avaliacaoDoBimestre = avaliacoes.filter((item) => Number(item.bimestre) === Number(bimestre));
         const media = aluno.medias?.[bimestre];
+        const substituida = media?.notasConsideradas?.find((nota) => nota.substituidaPorRecuperacao);
+        const recuperacao = avaliacaoDoBimestre.find((item) => item.tipo === TIPOS_AVALIACAO.RECUPERACAO);
         return [
             aluno.numeroChamada ?? "",
             aluno.nome,
             ...avaliacaoDoBimestre.map((item) => aluno.notasMap?.[item.id] ?? ""),
+            (media?.notasConsideradas ?? []).map((nota) => `${nota.nome}: ${nota.valor}${nota.substituidaPorRecuperacao ? ` (recuperação; era ${nota.valorOriginal})` : ""}`).join(" | "),
+            substituida && recuperacao ? `${recuperacao.nome} substituiu ${substituida.nome} (${substituida.valorOriginal} → ${substituida.valor})` : "",
             media?.mediaSemExtras ?? "",
             media?.pontosExtras ?? 0,
+            media?.mediaSemExtras == null ? "" : Math.min(10, media.mediaSemExtras + Number(media.pontosExtras ?? 0)),
             media?.media ?? "",
             media?.completo ? "Completo" : "Parcial",
             aluno.situacaoMatricula === "ativo" ? "Ativo" : aluno.situacaoMatricula,
+            formatarDataExcel(aluno.dataMovimentacao ?? aluno.dataSaida),
             aluno.historico
                 ? ""
                 : (aluno.historicoNotas ?? []).filter((nota) => Number(nota.bimestre) === Number(bimestre))
@@ -341,7 +413,10 @@ export async function exportarBoletimExcel(relatorio, bimestre = null) {
     });
 
     const planilha = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
-    planilha["!cols"] = cabecalho.map((titulo, indice) => ({ wch: indice === 1 ? 30 : Math.max(13, titulo.length + 2) }));
+    const larguraNome = Math.min(80, Math.max(30, ...alunos.map((aluno) => String(aluno.nome ?? "").length + 2)));
+    planilha["!cols"] = cabecalho.map((titulo, indice) => ({
+        wch: indice === 1 ? larguraNome : titulo.includes("Histórico") || titulo.includes("Notas consideradas") ? 64 : titulo.includes("Substituição") ? 44 : indice === 0 ? 22 : Math.max(15, titulo.length + 2),
+    }));
     const pasta = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(pasta, planilha, nomeAba.slice(0, 31));
     const base64 = XLSX.write(pasta, { bookType: "xlsx", type: "base64" });
@@ -356,4 +431,10 @@ export async function exportarBoletimExcel(relatorio, bimestre = null) {
         dialogTitle: `Compartilhar boletim ${turma.nome}`,
     });
     return uri;
+}
+
+function formatarDataExcel(valor) {
+    if (!valor) return "";
+    const data = valor instanceof Date ? valor : new Date(valor);
+    return Number.isNaN(data.getTime()) ? String(valor) : data.toLocaleDateString("pt-BR", { timeZone: "UTC" });
 }

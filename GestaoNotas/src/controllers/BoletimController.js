@@ -67,6 +67,9 @@ export async function gerarBoletimDaTurma(turmaId, professorId) {
             notasMap: Object.fromEntries((historico.notas ?? []).map((nota) => [nota.avaliacaoId, nota.valor])),
             historicoNotas: historico.notas ?? [],
             historico: true,
+            dataMovimentacao: historico.criadoEm?.toDate?.()?.toISOString()
+                ?? (historico.criadoEm?.seconds ? new Date(historico.criadoEm.seconds * 1000).toISOString() : null),
+            turmaDestinoNome: historico.turmaDestinoNome ?? null,
         });
     }
     return { turma, avaliacoes, alunos: resultado };

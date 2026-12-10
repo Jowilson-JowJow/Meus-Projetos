@@ -9,6 +9,7 @@ import NovaTurmaScreen from "../screens/NovaTurmaScreen";
 import TurmaDetalheScreen from "../screens/TurmaDetalheScreen";
 import AvaliacoesScreen from "../screens/AvaliacoesScreen";
 import LancarNotasScreen from "../screens/LancarNotasScreen";
+import LancarNotasBimestreScreen from "../screens/LancarNotasBimestreScreen";
 import BoletimScreen from "../screens/BoletimScreen";
 
 const Stack = createNativeStackNavigator();
@@ -50,6 +51,9 @@ export default function AppNavigator({ usuario }) {
                         </Stack.Screen>
                         <Stack.Screen name="LancarNotas" options={({ route }) => ({ title: route.params?.avaliacao?.nome ?? "Lançar notas" })}>
                             {(props) => <LancarNotasScreen {...props} usuario={usuario} />}
+                        </Stack.Screen>
+                        <Stack.Screen name="LancarNotasBimestre" options={({ route }) => ({ title: `${route.params?.bimestre}º bimestre` })}>
+                            {(props) => <LancarNotasBimestreScreen {...props} usuario={usuario} />}
                         </Stack.Screen>
                         <Stack.Screen name="Boletim" options={{ title: "Boletim da turma" }}>
                             {(props) => <BoletimScreen {...props} usuario={usuario} />}

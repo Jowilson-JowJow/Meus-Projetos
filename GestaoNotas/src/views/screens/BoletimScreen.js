@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { exportarRelatorioDaTurma, gerarBoletimDaTurma } from "../../controllers/BoletimController";
 import { salvarPontosExtras } from "../../controllers/NotaController";
@@ -8,6 +8,12 @@ import Botao from "../components/Botao";
 import { Cartao, Mensagem, Pagina, Titulo } from "../components/Layout";
 
 const tituloStatus = (status) => status || "Em andamento";
+const decimalBr = (valor) => Number(valor).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+const dataBr = (valor) => {
+    if (!valor) return "Data não informada";
+    const data = typeof valor?.toDate === "function" ? valor.toDate() : new Date(valor);
+    return Number.isNaN(data.getTime()) ? "Data não informada" : data.toLocaleDateString("pt-BR", { timeZone: "UTC" });
+};
 
 export default function BoletimScreen({ route, usuario }) {
     const { turma } = route.params;
@@ -48,7 +54,7 @@ export default function BoletimScreen({ route, usuario }) {
         try {
             for (const aluno of relatorio.alunos) {
                 if (aluno.historico) continue;
-                if (aluno.situacaoMatricula === STATUS_ALUNO.TRANSFERIDO || aluno.situacaoMatricula === STATUS_ALUNO.INATIVO) continue;
+                if (aluno.situacaoMatricula !== STATUS_ALUNO.ATIVO) continue;
                 const texto = extrasRascunho[aluno.id] ?? "0";
                 await salvarPontosExtras(turma.id, aluno.id, bimestre, usuario.uid, texto);
             }
@@ -97,6 +103,12 @@ export default function BoletimScreen({ route, usuario }) {
             <Mensagem erro>{erro}</Mensagem>
             <Mensagem>{mensagem}</Mensagem>
 
+            {bimestre === null && (
+                <Text style={{ color: "#5F716C", fontSize: 12, lineHeight: 18, marginBottom: 10 }}>
+                    Histórico de avaliações anteriores reúne notas preservadas de outra turma. As médias anteriores aparecem nas colunas dos bimestres.
+                </Text>
+            )}
+
             {bimestre !== null && (
                 <Cartao>
                     <Text style={{ color: "#17302C", fontWeight: "700", fontSize: 16, marginBottom: 5 }}>Pontos extras • {NOME_BIMESTRE[bimestre]}</Text>
@@ -121,6 +133,9 @@ export default function BoletimScreen({ route, usuario }) {
                         avaliacao,
                         nota: aluno.notasMap?.[avaliacao.id],
                     }));
+                    const notasConsideradas = media?.notasConsideradas ?? [];
+                    const notaSubstituida = notasConsideradas.find((nota) => nota.substituidaPorRecuperacao);
+                    const recuperacao = exams.find(({ avaliacao }) => avaliacao.tipo === "recuperacao");
                     return (
                         <Cartao key={aluno.id} style={{ marginTop: 12 }}>
                             <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
@@ -133,6 +148,16 @@ export default function BoletimScreen({ route, usuario }) {
                                 <Text style={{ color: "#8B5A00", fontSize: 12, marginTop: 4, textTransform: "capitalize" }}>
                                     {aluno.situacaoMatricula}
                                 </Text>
+                            )}
+                            {(aluno.dataMovimentacao || aluno.dataSaida) && (
+                                <Pressable
+                                    onPress={() => Alert.alert("Movimentação do aluno", `${aluno.situacaoMatricula === STATUS_ALUNO.ATIVO ? "Última movimentação" : aluno.situacaoMatricula}: ${dataBr(aluno.dataMovimentacao ?? aluno.dataSaida)}${aluno.turmaDestinoNome ? `\nTurma de destino: ${aluno.turmaDestinoNome}` : ""}`)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Ver data da movimentação de ${aluno.nome}`}
+                                    style={{ alignSelf: "flex-start", paddingVertical: 4 }}
+                                >
+                                    <Text style={{ color: "#0F766E", fontWeight: "700", fontSize: 12 }}>ⓘ Data da movimentação</Text>
+                                </Pressable>
                             )}
                             {bimestre === null ? (
                                 <>
@@ -148,6 +173,13 @@ export default function BoletimScreen({ route, usuario }) {
                                             <Text style={{ color: "#0F766E", fontSize: 16, fontWeight: "800", marginTop: 3 }}>{aluno.mediaAnual ?? "—"}</Text>
                                         </View>
                                     </View>
+                                    {aluno.mediaAnual != null && BIMESTRES.every((item) => aluno.medias?.[item]?.media != null) ? (
+                                        <Text style={{ color: "#5F716C", fontSize: 12, lineHeight: 18, marginTop: 9 }}>
+                                            Média anual: ({BIMESTRES.map((item) => decimalBr(aluno.medias[item].media)).join(" + ")}) ÷ 4 = {decimalBr(BIMESTRES.reduce((soma, item) => soma + Number(aluno.medias[item].media), 0) / 4)}; arredondada para 0,5 → {aluno.mediaAnual}.
+                                        </Text>
+                                    ) : (
+                                        <Text style={{ color: "#5F716C", fontSize: 12, marginTop: 9 }}>A média anual é fechada quando os quatro bimestres estiverem completos.</Text>
+                                    )}
                                     {!aluno.historico && aluno.historicoNotas?.length > 0 && (
                                         <Text style={{ color: "#71827E", fontSize: 12, marginTop: 10 }}>
                                             Histórico de avaliações: {aluno.historicoNotas.map((nota) => `${nota.bimestre}º bim. ${nota.avaliacao}: ${nota.valor}`).join(" • ")}
@@ -168,14 +200,25 @@ export default function BoletimScreen({ route, usuario }) {
                                             <Text style={{ color: "#71827E", fontWeight: "700" }}>{nota.valor}</Text>
                                         </View>
                                     ))}
+                                    {media?.recuperacaoAplicada && notaSubstituida && recuperacao && (
+                                        <Text style={{ color: "#0F766E", fontSize: 12, lineHeight: 18, marginTop: 8 }}>
+                                            Recuperação {recuperacao.nota} substituiu {notaSubstituida.nome}: {notaSubstituida.valorOriginal} → {notaSubstituida.valor}.
+                                        </Text>
+                                    )}
                                     <View style={{ height: 1, backgroundColor: "#E5ECE9", marginVertical: 11 }} />
+                                    {notasConsideradas.length > 0 && (
+                                        <Text style={{ color: "#5F716C", fontSize: 12, lineHeight: 18, marginBottom: 8 }}>
+                                            Consideradas na média: {notasConsideradas.map((nota) => `${nota.nome} ${decimalBr(nota.valor)}`).join(" + ")} ÷ {notasConsideradas.length} = {decimalBr(media.mediaSemExtras)}.
+                                        </Text>
+                                    )}
                                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                                         <View>
                                             <Text style={{ color: "#5F716C", fontSize: 12 }}>
-                                                Média antes dos extras: {media?.mediaSemExtras == null ? "—" : Number(media.mediaSemExtras.toFixed(2))}
+                                                {media?.pontosExtras ? `+ ${decimalBr(media.pontosExtras)} ponto(s) extra(s)` : "Sem pontos extras"}
+                                                {media?.mediaSemExtras != null ? ` • antes do arredondamento: ${decimalBr(Math.min(10, media.mediaSemExtras + media.pontosExtras))}` : ""}
                                             </Text>
                                             <Text style={{ color: "#0F766E", fontWeight: "800", fontSize: 18, marginTop: 3 }}>
-                                                {media?.completo ? "Média" : "Média parcial"}: {media?.media ?? "—"}
+                                                {media?.completo ? "Média (arredondada para 0,5)" : "Média parcial"}: {media?.media ?? "—"}
                                             </Text>
                                         </View>
                                         <View style={{ width: 105 }}>
@@ -184,9 +227,9 @@ export default function BoletimScreen({ route, usuario }) {
                                                 value={extrasRascunho[aluno.id] ?? String(media?.pontosExtras ?? 0)}
                                                 onChangeText={(texto) => setExtrasRascunho((atuais) => ({ ...atuais, [aluno.id]: texto }))}
                                                 keyboardType="decimal-pad"
-                                                editable={!aluno.historico && aluno.situacaoMatricula !== STATUS_ALUNO.TRANSFERIDO && aluno.situacaoMatricula !== STATUS_ALUNO.INATIVO}
+                                                editable={!aluno.historico && aluno.situacaoMatricula === STATUS_ALUNO.ATIVO}
                                                 accessibilityLabel={`Pontos extras de ${aluno.nome}`}
-                                                style={{ height: 40, borderWidth: 1, borderColor: "#C8D6D2", borderRadius: 9, paddingHorizontal: 9, color: "#17302C", backgroundColor: !aluno.historico && aluno.situacaoMatricula !== STATUS_ALUNO.TRANSFERIDO ? "#FFFFFF" : "#EEF2F1" }}
+                                                style={{ height: 40, borderWidth: 1, borderColor: "#C8D6D2", borderRadius: 9, paddingHorizontal: 9, color: "#17302C", backgroundColor: !aluno.historico && aluno.situacaoMatricula === STATUS_ALUNO.ATIVO ? "#FFFFFF" : "#EEF2F1" }}
                                             />
                                         </View>
                                     </View>

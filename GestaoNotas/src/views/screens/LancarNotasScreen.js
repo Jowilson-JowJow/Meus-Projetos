@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { ActivityIndicator, Text } from "react-native";
+import { useCallback, useRef, useState } from "react";
+import { ActivityIndicator, Keyboard, Text } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { listarAlunosDaTurma } from "../../controllers/AlunoController";
 import { listarNotasDaTurma, salvarNotasDaAvaliacao } from "../../controllers/NotaController";
@@ -8,7 +8,7 @@ import Botao from "../components/Botao";
 import LinhaAlunoNota from "../components/LinhaAlunoNota";
 import { Cartao, Mensagem, Pagina, Titulo } from "../components/Layout";
 
-export default function LancarNotasScreen({ route, usuario }) {
+export default function LancarNotasScreen({ route, navigation, usuario }) {
     const { turma, avaliacao } = route.params;
     const [alunos, setAlunos] = useState([]);
     const [valores, setValores] = useState({});
@@ -16,6 +16,15 @@ export default function LancarNotasScreen({ route, usuario }) {
     const [salvando, setSalvando] = useState(false);
     const [mensagem, setMensagem] = useState("");
     const [erro, setErro] = useState(false);
+    const refs = useRef({});
+    const editaveis = alunos.filter((aluno) => aluno.status === STATUS_ALUNO.ATIVO);
+
+    function focarProximaNota(alunoId) {
+        const indice = editaveis.findIndex((aluno) => aluno.id === alunoId);
+        const proximo = editaveis[indice + 1];
+        if (proximo) refs.current[proximo.id]?.focus();
+        else Keyboard.dismiss();
+    }
 
     const carregar = useCallback(async () => {
         setCarregando(true);
@@ -48,7 +57,8 @@ export default function LancarNotasScreen({ route, usuario }) {
         setMensagem("");
         try {
             const total = await salvarNotasDaAvaliacao(avaliacao, valores, alunos, usuario.uid);
-            setMensagem(`${total} nota(s) salva(s). As notas individuais não são arredondadas.`);
+            setMensagem(`${total} nota(s) salva(s).`);
+            navigation.goBack();
         } catch (e) {
             setErro(true);
             setMensagem(e.message || "Não foi possível salvar as notas.");
@@ -72,6 +82,7 @@ export default function LancarNotasScreen({ route, usuario }) {
             {avaliacao.tipo === TIPOS_AVALIACAO.RECUPERACAO && (
                 <Mensagem>A recuperação substituirá, para cada aluno, a menor nota elegível somente se a nota da recuperação for maior.</Mensagem>
             )}
+            <Mensagem>A nota aceita vírgula ou ponto decimal, por exemplo 4,6 ou 4.6. Use Próximo no teclado para avançar ao próximo aluno.</Mensagem>
             <Mensagem erro={erro}>{mensagem}</Mensagem>
             {carregando ? (
                 <ActivityIndicator style={{ marginTop: 28 }} size="large" color="#0F766E" />
@@ -86,8 +97,10 @@ export default function LancarNotasScreen({ route, usuario }) {
                                 aluno={aluno}
                                 valor={valores[aluno.id] ?? ""}
                                 onChangeText={(texto) => setValores((anteriores) => ({ ...anteriores, [aluno.id]: texto }))}
-                                tipoAvaliacao={avaliacao.tipo}
-                                somenteLeitura={aluno.status === STATUS_ALUNO.TRANSFERIDO || aluno.status === STATUS_ALUNO.INATIVO}
+                                inputRef={(ref) => { refs.current[aluno.id] = ref; }}
+                                onSubmitEditing={() => focarProximaNota(aluno.id)}
+                                returnKeyType={editaveis[editaveis.length - 1]?.id === aluno.id ? "done" : "next"}
+                                somenteLeitura={aluno.status !== STATUS_ALUNO.ATIVO}
                             />
                         ))}
                     </Cartao>
